@@ -76,6 +76,7 @@ runTest("Desktop layout     ", testDesktopLayout);
 runTest("Every element back ", testEveryElementWritten);
 runTest("Style colours      ", testStyleColors);
 runTest("Style order        ", testStyleOrder);
+runTest("Domain confidence  ", testDomainConfidence);
 
 if (failed > 0) {
     console.log('\n' + failed + ' test(s) FAILED');
@@ -1811,4 +1812,62 @@ function testStyleOrder() {
         return false;
     }
     return true;
+}
+
+// A <domain>'s confidence attribute is OPTIONAL in phyloXML. The desktop
+// (forester's ProteinDomain.CONFIDENCE_DEFAULT = -1) saves a domain without
+// one as confidence="-1.0" and, since its 0.11.195, reads a missing or
+// negative value back as "no confidence". Until 1.1.8 this writer saved such
+// a domain as confidence="0", the BEST possible E-value, so one round trip
+// turned "unknown" into "certain". Now -1, the desktop's own sentinel, and the
+// file round-trips through either program (-1 and -1.0 are one number). An
+// empty or unreadable value still refuses the whole file, as the desktop
+// application's schema-validating parser does.
+function testDomainConfidence() {
+    var head = '<phyloxml xmlns="http://www.phyloxml.org"><phylogeny rooted="true"><clade><clade><name>x</name>'
+        + '<sequence><domain_architecture length="100">';
+    var tail = '</domain_architecture></sequence></clade></clade></phylogeny></phyloxml>';
+    var opts = {trim: true, normalize: true};
+    var phy = px.parse(head
+        + '<domain from="1" to="10">none</domain>'
+        + '<domain from="11" to="20" confidence="-1.0">desktop</domain>'
+        + '<domain from="21" to="30" confidence="2.5e-7">scored</domain>'
+        + '<domain from="31" to="40" confidence="0">zero</domain>'
+        + tail, opts)[0];
+    var ds = findByName(phy, 'x')[0].sequences[0].domain_architecture.domains;
+    if (ds.length !== 4 || ds[0].confidence !== undefined || ds[1].confidence !== -1
+        || ds[2].confidence !== 2.5e-7 || ds[3].confidence !== 0) {
+        console.log('    read: ' + JSON.stringify(ds.map(function (d) { return String(d.confidence); })));
+        return false;
+    }
+    var out = px.toPhyloXML(phy, 6);
+    var lines = out.split('\n').filter(function (l) {
+        return l.indexOf('<domain ') >= 0;
+    }).map(function (l) {
+        return l.trim();
+    });
+    var want = ['<domain from="1" to="10" confidence="-1">none</domain>',
+        '<domain from="11" to="20" confidence="-1">desktop</domain>',
+        '<domain from="21" to="30" confidence="2.5e-7">scored</domain>',
+        '<domain from="31" to="40" confidence="0">zero</domain>'];
+    if (lines.join('\n') !== want.join('\n')) {
+        console.log('    wrote:\n    ' + lines.join('\n    '));
+        return false;
+    }
+    // and back: the sentinel reads as -1, the explicit 0 stays a score
+    var again = findByName(px.parse(out, opts)[0], 'x')[0].sequences[0].domain_architecture.domains;
+    if (again[0].confidence !== -1 || again[1].confidence !== -1 || again[3].confidence !== 0) {
+        console.log('    re-read: ' + JSON.stringify(again.map(function (d) { return String(d.confidence); })));
+        return false;
+    }
+    // an empty or unreadable value is refused, whole file
+    return ['', 'n/a', 'NaN'].every(function (bad) {
+        try {
+            px.parse(head + '<domain from="1" to="10" confidence="' + bad + '">d</domain>' + tail, opts);
+        } catch (e) {
+            return /could not parse floating point number/.test(e.message);
+        }
+        console.log('    confidence="' + bad + '" was accepted');
+        return false;
+    });
 }
