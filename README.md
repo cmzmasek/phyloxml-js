@@ -94,3 +94,17 @@ var stream = fs.createReadStream(xmlFile, {encoding: 'utf8'});
 px.parseAsync(stream, {trim: true, normalize: true});
 ```
 
+
+## What the reader refuses
+
+The reader is not a validating one, but two things make it refuse a whole
+file, with an error that says what and where, as the schema-validating reader
+of the desktop Archaeopteryx does:
+
+* a protein domain whose `confidence` is empty or not a number;
+* (since 1.1.9) the children of a `<sequence>` in another order than the
+  schema's: `symbol`, `accession`, `name`, `gene_name`, `location`, `mol_seq`,
+  `uri`, `annotation`, `cross_references`, `domain_architecture`. The error
+  reads, for example, `phyloXML: <symbol> must come before <accession> in
+  <sequence> (line 22); the order is symbol, accession, ...`. Only the order
+  is judged: an element repeated where the schema allows one is still read.

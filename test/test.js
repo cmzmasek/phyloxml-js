@@ -77,6 +77,7 @@ runTest("Every element back ", testEveryElementWritten);
 runTest("Style colours      ", testStyleColors);
 runTest("Style order        ", testStyleOrder);
 runTest("Domain confidence  ", testDomainConfidence);
+runTest("Sequence order     ", testSequenceChildOrder);
 
 if (failed > 0) {
     console.log('\n' + failed + ' test(s) FAILED');
@@ -1823,6 +1824,128 @@ function testStyleOrder() {
 // file round-trips through either program (-1 and -1.0 are one number). An
 // empty or unreadable value still refuses the whole file, as the desktop
 // application's schema-validating parser does.
+// The children of a <sequence> come in the order phyloXML's schema states:
+// symbol, accession, name, gene_name, location, mol_seq, uri, annotation,
+// cross_references, domain_architecture. A file with them in another order
+// is refused, whole (since 1.1.9; the desktop's validating reader always
+// did): a gene's <accession> written before its <symbol> was read here for
+// years and refused there. The message names the two elements, the line,
+// and the order.
+function testSequenceChildOrder() {
+    var opts = {trim: true, normalize: true};
+    var path = require('path');
+    var el = {
+        symbol: '<symbol>abc</symbol>',
+        accession: '<accession source="x">A1</accession>',
+        name: '<name>n</name>',
+        gene_name: '<gene_name>g</gene_name>',
+        location: '<location>c:1-2(+)</location>',
+        mol_seq: '<mol_seq is_aligned="true">ACGT</mol_seq>',
+        uri: '<uri>http://example.org</uri>',
+        annotation: '<annotation ref="a:b"></annotation>',
+        cross_references: '<cross_references><accession source="y">B2</accession></cross_references>',
+        domain_architecture: '<domain_architecture length="10"><domain from="1" to="5" confidence="1">d</domain></domain_architecture>'
+    };
+    var order = ['symbol', 'accession', 'name', 'gene_name', 'location', 'mol_seq', 'uri', 'annotation',
+        'cross_references', 'domain_architecture'];
+    var file = function (children) {
+        return '<phyloxml xmlns="http://www.phyloxml.org">\n<phylogeny rooted="true">\n<clade>\n<name>x</name>\n<sequence type="protein">\n'
+            + children.join('\n') + '\n</sequence>\n</clade>\n</phylogeny>\n</phyloxml>';
+    };
+    var refused = function (children) {
+        try {
+            px.parse(file(children), opts);
+        } catch (e) {
+            return e.message;
+        }
+        return null;
+    };
+    // all ten in the schema's order, uri and annotation twice: read
+    var all = [];
+    order.forEach(function (n) {
+        all.push(el[n]);
+        if (n === 'uri' || n === 'annotation') {
+            all.push(el[n]);
+        }
+    });
+    var said = refused(all);
+    if (said !== null) {
+        console.log('    the schema\'s order was refused: ' + said);
+        return false;
+    }
+    var seq = px.parse(file(all), opts)[0].children[0].sequences[0];
+    if (seq.symbol !== 'abc' || seq.accession.value !== 'A1' || seq.location !== 'c:1-2(+)' || seq.annotations.length !== 2
+        || seq.cross_references[0].value !== 'B2' || seq.domain_architecture.domains.length !== 1) {
+        console.log('    the schema\'s order was read wrongly: ' + JSON.stringify(seq));
+        return false;
+    }
+    // every pair the wrong way round is refused, naming both
+    for (var i = 0; i < order.length; ++i) {
+        for (var j = i + 1; j < order.length; ++j) {
+            said = refused([el[order[j]], el[order[i]]]);
+            var want = '<' + order[i] + '> must come before <' + order[j] + '> in <sequence>';
+            if (said === null || said.indexOf(want) < 0) {
+                console.log('    ' + order[j] + ' before ' + order[i] + ': ' + said);
+                return false;
+            }
+        }
+    }
+    // the message, whole: the line is the line of the element out of place
+    said = refused([el.accession, el.symbol, el.name]);
+    var whole = 'phyloXML: <symbol> must come before <accession> in <sequence> (line 7); the order is '
+        + 'symbol, accession, name, gene_name, location, mol_seq, uri, annotation, cross_references, domain_architecture';
+    if (said !== whole) {
+        console.log('    said:   ' + said + '\n    wanted: ' + whole);
+        return false;
+    }
+    // blank lines before the document count: it is the file's line
+    try {
+        px.parse('\n\n\n' + file([el.accession, el.symbol]), opts);
+        console.log('    not refused after blank lines');
+        return false;
+    } catch (e0) {
+        if (e0.message.indexOf('(line 10)') < 0) {
+            console.log('    after three blank lines: ' + e0.message);
+            return false;
+        }
+    }
+    // an accession inside cross_references is not a child of the sequence,
+    // and the next sequence starts afresh
+    if (refused([el.symbol, el.cross_references]) !== null) {
+        console.log('    cross_references/accession was taken for the sequence\'s');
+        return false;
+    }
+    var two = '<phyloxml xmlns="http://www.phyloxml.org"><phylogeny rooted="true"><clade><name>x</name>'
+        + '<sequence>' + el.annotation + '</sequence><sequence>' + el.symbol + el.accession + '</sequence>'
+        + '</clade></phylogeny></phyloxml>';
+    try {
+        px.parse(two, opts);
+    } catch (e2) {
+        console.log('    the second sequence was held to the first one\'s place: ' + e2.message);
+        return false;
+    }
+    // a refused file leaves nothing behind for the next one
+    refused([el.name, el.symbol]);
+    try {
+        px.parse(file([el.symbol, el.accession]), opts);
+    } catch (e3) {
+        console.log('    a file after a refused one: ' + e3.message);
+        return false;
+    }
+    // every file of the test data, and what the writer writes of it, is read
+    var dir = path.join(__dirname, 'data');
+    return fs.readdirSync(dir).filter(function (f) { return /\.xml$/.test(f); }).every(function (f) {
+        try {
+            var t = px.parse(fs.readFileSync(path.join(dir, f), 'utf8'), opts);
+            t.forEach(function (one) { px.parse(px.toPhyloXML(one, 9), opts); });
+        } catch (e4) {
+            console.log('    ' + f + ': ' + e4.message);
+            return false;
+        }
+        return true;
+    });
+}
+
 function testDomainConfidence() {
     var head = '<phyloxml xmlns="http://www.phyloxml.org"><phylogeny rooted="true"><clade><clade><name>x</name>'
         + '<sequence><domain_architecture length="100">';
