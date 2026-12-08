@@ -1,8 +1,6 @@
 # phyloxml.js
 phyloxml.js is a JavaScript program for reading (SAX style parser) and writing phylogenetic trees in phyloXML format.
 
-phyloXML website: http://www.phyloxml.org/
-
 ##  Availability
 * npm: https://www.npmjs.com/package/phyloxml
 * GitHub: https://github.com/cmzmasek/phyloxml-js
