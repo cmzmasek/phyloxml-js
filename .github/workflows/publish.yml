@@ -1,9 +1,9 @@
 # Publishes the package to npm whenever a GitHub Release is published.
-# Requires an npm token with publish rights stored as the repo secret
-# NPM_TOKEN (Settings -> Secrets and variables -> Actions -> New repository
-# secret). It must be an automation token, or a granular token with "bypass
-# 2FA" enabled: npm refuses a direct publish otherwise, whatever the account's
-# own 2FA setting says.
+# No token: npm trusts this workflow directly (Trusted Publishing, OIDC).
+# The package's settings on npmjs.com name this repository and this file
+# (publish.yml) as its trusted publisher, with "npm publish" allowed;
+# renaming the file breaks that. Needs npm 11.5.1 or later, hence the
+# update step below.
 #
 # The workflow_dispatch trigger lets you publish from the Actions tab without
 # creating a release.
@@ -20,14 +20,15 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      id-token: write   # enables npm provenance
+      id-token: write   # trusted publishing and npm provenance
     steps:
       - uses: actions/checkout@v5
 
       - uses: actions/setup-node@v5
         with:
-          node-version: 22
-          registry-url: https://registry.npmjs.org
+          node-version: 24
+          # no registry-url: it writes a placeholder token into .npmrc, and
+          # npm then sends that instead of asking for its trusted-publisher one
 
       # Sanity check: fail early if the release tag does not match package.json.
       # Tag format expected: v1.0.1
@@ -43,7 +44,8 @@ jobs:
 
       # The sax dependency is a git URL rather than a registry range, so the
       # install needs git and can be slow; --ignore-scripts keeps it honest.
+      - name: Update npm
+        run: npm install -g npm@latest && npm --version
+
       - name: Publish
         run: npm publish --access public --provenance
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
